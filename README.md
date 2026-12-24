@@ -75,4 +75,4 @@ python src/generate_plots.py
 python src/generate_readme.py
 ```
 
-The prompts and replies are in `data/contrastive_pairs.json` and the raw output is in `results/experiment_results.json`. `notebooks/socratic_mech_interp.ipynb` goes through the same steps.
+The prompts and replies are in `data/contrastive_pairs.json` and the raw output is in `results/experiment_results.json`. `notebooks/socratic_mech_interp.ipynb` loads those results and shows the figures.
