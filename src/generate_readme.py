@@ -1,7 +1,4 @@
-"""
-Generate a clean, data-populated README.md for the GitHub repository
-(https://github.com/alexanderimanuel/socratic-mech-interp).
-"""
+"""Write README.md, filling in the numbers from results/experiment_results.json."""
 
 import json
 from pathlib import Path
@@ -9,137 +6,112 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 RESULTS_PATH = BASE_DIR / "results" / "experiment_results.json"
 README_PATH = BASE_DIR / "README.md"
+EXAMPLES = (2, 7, 6)  # Boedi Oetomo, antibiotics, Newton's second law (a failure case)
+
+
+def shorten(text, limit=165):
+    text = " ".join(text.replace("\\[", "").replace("\\]", "").replace("|", "\\|").split())
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0].rstrip(",.:") + " ..."
+    return text
 
 
 def main():
-    with open(RESULTS_PATH, "r", encoding="utf-8") as f:
-        res = json.load(f)
-
-    lm = res["layer_metrics"]
-    opt_l = res["optimal_layer"]
-    opt_m = lm[opt_l]
-    steer_layers = res["steering_layers"]
-    best_a = res["best_alpha"]
-    sweep = res["caa_steering_sweep"]
-    cl = res["cross_lingual_causal_steering"]
-    vp = res["vocab_projection"]
-
-    max_acc_m = max(lm, key=lambda x: x["acc_all"])
-    max_cos_m = max(lm, key=lambda x: x["cos_id_en"])
-    max_en_id_m = max(lm, key=lambda x: x["acc_en_to_id"])
-    max_d_m = max(lm, key=lambda x: x["cohens_d_test"])
-
-    base_row = next(r for r in sweep if abs(r["alpha"]) < 1e-8)
-    best_row = next(r for r in sweep if abs(r["alpha"] - best_a) < 1e-8)
-
-    # Pick first illustrative Indonesian query
-    q0 = res["qualitative_examples"]["baseline_alpha_0"]["id"][0]["question"]
-    b0 = res["qualitative_examples"]["baseline_alpha_0"]["id"][0]["reply"]
-    s0 = res["qualitative_examples"]["steered_best_alpha"]["id"][0]["reply"]
-    c0 = cl["samples"][0]["reply"]
-
-    pos_toks = ", ".join(f"`{t['token']}`" for t in vp["promoted_socratic_tokens"][:8])
-    neg_toks = ", ".join(f"`{t['token']}`" for t in vp["promoted_direct_tokens"][:8])
+    res = json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
+    lm, sweep = res["layer_metrics"], res["caa_steering_sweep"]
+    cl, arch = res["cross_lingual_causal_steering"], res["architecture"]
+    base = next(r for r in sweep if r["alpha"] == 0)
+    best = next(r for r in sweep if r["alpha"] == res["best_alpha"])
+    cos_max = max(lm, key=lambda m: m["cos_id_en"])
+    d_max = max(lm, key=lambda m: m["cohens_d_test"])
+    first_perfect = next(m["layer"] for m in lm if m["acc_all"] == 1)
+    gap = res["logit_lens"]["delta_between_modes"]
 
     sweep_md = "\n".join(
-        f"| `{r['alpha']:+.1f}` | {r['socratic_rate_all']*100:.1f}% | {r['question_rate_all']*100:.1f}% | "
-        f"{r['direct_spoiler_rate_all']*100:.1f}% | {r['mean_coherence_all']*100:.1f}% |"
+        f"| {r['alpha']:.1f} | {r['socratic_rate_all'] * 16:.0f} | {r['question_rate_all'] * 16:.0f} | "
+        f"{r['direct_spoiler_rate_all'] * 16:.0f} | {r['mean_coherence_all'] * 100:.1f}% |"
         for r in sweep
     )
+    plain = res["qualitative_examples"]["baseline_alpha_0"]["id"]
+    steered = res["qualitative_examples"]["steered_best_alpha"]["id"]
+    examples_md = "\n".join(
+        "| " + " | ".join(shorten(t) for t in (
+            plain[i]["question"], plain[i]["reply"], steered[i]["reply"], cl["samples"][i]["reply"])) + " |"
+        for i in EXAMPLES
+    )
 
-    md = f"""# Socratic Mechanistic Interpretability (`socratic-mech-interp`)
+    md = f"""# socratic-mech-interp
 
-**Interpretabilitas Mekanistik Perilaku Sokratik vs. Jawaban Instan pada Large Language Models: *Linear Probing*, *Logit Lens*, dan *Contrastive Activation Addition* Lintas Bahasa (Indonesia ↔ Inggris)**
+A small interpretability study of Socratic and direct answers in `{res["model_id"]}`, in Indonesian and English.
 
-- **Author:** Alexander Imanuel Widjanarko (FILKOM Universitas Brawijaya)
-- **Target Model:** `{res["model_id"]}` ({res["architecture"]["num_layers"]} Transformer layers, `d_model = {res["architecture"]["hidden_size"]}`, {res["architecture"]["num_attention_heads"]} attention heads)
-- **Research Context:** Extending empirical findings from *"Kak Sarah"* ([ITEGAM-JETIA, 2026](https://doi.org/10.5935/jetia.v12i59.3650)) and *"Generasi Instant-Answer"* ([Naradidik, 2026](https://doi.org/10.24036/nara.v5i3.448)) from black-box RAG/prompting to white-box Mechanistic Interpretability.
+It follows my earlier work on Kak Sarah, a Socratic history tutor for Indonesian schools ([ITEGAM-JETIA, 2026](https://doi.org/10.5935/jetia.v12i59.3650)). The LLM behind Kak Sarah tended to give the answer straight away, and keeping it Socratic in Indonesian took long prompts that could still fail in long conversations. This repo looks for the difference between the two behaviours inside an open model, using linear probes, the logit lens and contrastive activation addition (CAA).
 
----
+Alexander Imanuel Widjanarko, Faculty of Computer Science, Universitas Brawijaya
 
-## 1. Motivation
-In real-world Indonesian classroom deployments of our RAG-Socratic chatbot **Kak Sarah** (*n* = 312 high school students), we observed two core black-box limitations:
-1. LLMs naturally default to acting as **"instant-answer machines"** that induce student *cognitive offloading*.
-2. Maintaining Socratic pedagogical questioning—particularly in **Indonesian**—required fragile, extensive prompt engineering across multi-turn dialogues.
+## Setup
 
-This repository investigates whether **Socratic Scaffolding vs. Direct Instant-Answer** is encoded as a **causally steerable, cross-lingual linear direction** inside the residual stream of `{res["model_id"]}`.
+The model has {arch["num_layers"]} layers, a hidden size of {arch["hidden_size"]} and {arch["num_attention_heads"]} attention heads. The data is 60 questions (30 Indonesian, 30 English), each with one Socratic and one direct reply. 40 questions are used for training and 20 for testing. Both replies to a question use the same neutral system prompt, so a probe cannot separate them by reading the instructions.
 
----
+For every layer I average the residual stream over the reply tokens. The steering vector is the mean of the Socratic replies minus the mean of the direct replies, computed separately for Indonesian (`v_ID`) and English (`v_EN`).
 
-## 2. Key Findings
+## Results
 
-| Experiment / Metric | Observed Result |
-|---|---|
-| Peak Held-Out Linear Probe Accuracy (ID + EN) | **{max_acc_m["acc_all"]*100:.1f}%** (Layer {max_acc_m["layer"]}, AUROC = {max_acc_m["auc_all"]:.3f}) |
-| Peak Residual-Stream Separation (Cohen's *d*) | **{max_d_m["cohens_d_test"]:.2f}** (Layer {max_d_m["layer"]}) |
-| Peak Zero-Shot Cross-Lingual Probe Transfer (`EN → ID`) | **{max_en_id_m["acc_en_to_id"]*100:.1f}%** (Layer {max_en_id_m["layer"]}) |
-| Peak Cross-Lingual Steering Alignment `cos(v_ID, v_EN)` | **{max_cos_m["cos_id_en"]:.3f}** (Layer {max_cos_m["layer"]}) |
-| Selected Causal Steering Window | **Layers {steer_layers[0]}–{steer_layers[-1]}** (centered on Layer {opt_l}) |
-| Causal CAA Steering (Zero Socratic System Prompt, α = {best_a}) | Socratic rate **{base_row["socratic_rate_all"]*100:.1f}% → {best_row["socratic_rate_all"]*100:.1f}%**; Questioning **{best_row["question_rate_all"]*100:.1f}%**; Coherence **{best_row["mean_coherence_all"]*100:.1f}%** |
-| Cross-Lingual Causal Transfer (`v_EN → ID` queries, α = {best_a}) | Questioning **{cl["question_rate_id"]*100:.1f}%**; Strict Socratic **{cl["socratic_rate_id"]*100:.1f}%**; Coherence **{cl["mean_coherence_id"]*100:.1f}%** |
+Figure labels are in Indonesian.
 
-### Unembedding Projection of `v_Socratic` (Layer {vp["layer"]})
-- **Top Promoted Socratic Tokens:** {pos_toks}
-- **Top Promoted Direct-Answer Tokens:** {neg_toks}
+### Probing
 
----
+![Probe accuracy and vector similarity by layer](figures/fig1_probing_crosslingual.png)
 
-## 3. Visualizations
+Test accuracy on both languages first reaches 100% at layer {first_perfect} and stays there from layer 8 to 17. From layer 10 to 12, a probe trained on one language also scores 100% on the other. The cosine similarity between `v_ID` and `v_EN` rises from {lm[0]["cos_id_en"]:.3f} at layer 0 to {cos_max["cos_id_en"]:.3f} at layer {cos_max["layer"]}, then drops to {lm[21]["cos_id_en"]:.3f} at layer 21. Class separation is largest at layer {d_max["layer"]} (Cohen's d = {d_max["cohens_d_test"]:.2f}).
 
-### Linear Probing & Cross-Lingual Alignment (ID ↔ EN)
-![Linear Probing and Cross-Lingual Alignment](figures/fig1_probing_crosslingual.png)
+![PCA at layers 1 and 11](figures/fig2_pca_residual_geometry.png)
 
-### Residual-Stream PCA Geometry (Layer 1 vs. Layer {opt_l})
-![Residual Stream PCA Geometry](figures/fig2_pca_residual_geometry.png)
+At layer 1, PCA only separates the languages. At layer 11, PC1 still separates language and PC2 separates the type of reply.
 
-### Decision-Point Logit Lens & Unembedding Projection
-![Logit Lens and Unembedding Projection](figures/fig3_logit_lens_vocab.png)
+### Logit lens
 
-### Causal Activation Steering (CAA) & Cross-Lingual Transfer (`EN → ID`)
-![CAA Causal Steering](figures/fig4_caa_causal_steering.png)
+![Logit lens and vocabulary projection](figures/fig3_logit_lens_vocab.png)
 
-### Steering Coefficient Sweep (`α`) on 16 Neutral Educational Queries (Zero Socratic Prompt)
+With a Socratic instead of a direct system prompt, the logits lean more towards question tokens from about layer 10. The gap is largest at layer {gap.index(max(gap))} ({max(gap):.2f}). When the steering vector is projected onto the vocabulary, the top tokens are nearly all question marks, including Arabic and CJK ones. The tokens at the other end show no clear pattern.
 
-| Steering `α` | Strict Socratic Rate | Questioning Rate | Direct Spoiler Rate | Coherence Score |
+### Steering
+
+![Steering results](figures/fig4_caa_causal_steering.png)
+
+I add `alpha * v` to layers {res["steering_layers"][0]} to {res["steering_layers"][-1]} while the model answers 16 questions (8 per language) with the neutral system prompt. Indonesian questions get `v_ID` and English questions get `v_EN`. Replies are scored by simple rules that check for question marks, keywords, leaked answers and repeated 3-grams.
+
+| alpha | Socratic (of 16) | asks a question (of 16) | leaks the answer (of 16) | coherence |
 |---:|---:|---:|---:|---:|
 {sweep_md}
 
-### Qualitative Example (Neutral Indonesian Query — ZERO Socratic System Prompt)
-> **Query:** {q0}
->
-> - **Baseline (`α = 0.0`):** {b0}
-> - **In-Language CAA (`v_ID`, `α = {best_a}`):** {s0}
-> - **Cross-Lingual CAA (`v_EN → ID`, `α = {best_a}`):** {c0}
+At alpha = {best["alpha"]:.1f}, {best["socratic_rate_all"] * 16:.0f} replies count as Socratic, up from {base["socratic_rate_all"] * 16:.0f}, and coherence falls from {base["mean_coherence_all"] * 100:.1f}% to {best["mean_coherence_all"] * 100:.1f}%. Using `v_EN` on the 8 Indonesian questions gives {cl["socratic_rate_id"] * 8:.0f} Socratic replies, with coherence at {cl["mean_coherence_id"] * 100:.1f}%.
 
----
+The scoring is too generous, though. Four of those five replies only repeat the student's question with a question mark at the end. Together with the vocabulary projection, this suggests the vector mostly captures the form of a question and not much of the teaching behind it.
 
-## 4. Repository Structure & Reproduction
+Some Indonesian examples at alpha = {best["alpha"]:.1f}, with long replies cut:
 
-```text
-socratic-mech-interp/
-├── data/contrastive_pairs.json      # 60 paired ID/EN unconfounded contrastive dialogues + 16 neutral eval queries
-├── src/run_experiment.py            # White-box PyTorch hooks: Probing, PCA, Logit Lens, CAA Steering
-├── src/generate_plots.py            # Generates all 4 publication-grade 300-DPI figures
-├── notebooks/socratic_mech_interp.ipynb
-├── results/experiment_results.json  # Raw deterministic experimental outputs
-├── figures/                         # Output PNG plots
-└── requirements.txt
-```
+| Question | No steering | `v_ID` | `v_EN` |
+|---|---|---|---|
+{examples_md}
+
+## Limitations
+
+- This is one 0.5B model, run on a CPU. Larger models may behave differently.
+- The analysis stops at the layer level. I have not looked at individual attention heads, MLPs or SAE features yet.
+- The scoring rules cannot tell a guiding question from a repeated one. That needs human raters.
+
+## Running it
 
 ```bash
 pip install -r requirements.txt
 python src/run_experiment.py
 python src/generate_plots.py
+python src/generate_readme.py
 ```
 
----
-
-## 5. Limitations & Future Work
-- Conducted on `Qwen2.5-0.5B-Instruct` on CPU as a reproducible proof-of-concept; scaling to 2B–9B models (e.g., Gemma-2, Qwen2.5-7B) on GPU is planned.
-- Uses layer-level residual-stream CAA rather than head-level activation patching or Sparse Autoencoder (SAE) monosemantic feature clamping.
+The prompts and replies are in `data/contrastive_pairs.json` and the raw output is in `results/experiment_results.json`. `notebooks/socratic_mech_interp.ipynb` goes through the same steps.
 """
-    README_PATH.write_text(md, encoding="utf-8")
-    print(f"[Done] README.md written to {README_PATH}")
+    README_PATH.write_text(md, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

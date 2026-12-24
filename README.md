@@ -1,100 +1,78 @@
-# Socratic Mechanistic Interpretability (`socratic-mech-interp`)
+# socratic-mech-interp
 
-**Interpretabilitas Mekanistik Perilaku Sokratik vs. Jawaban Instan pada Large Language Models: *Linear Probing*, *Logit Lens*, dan *Contrastive Activation Addition* Lintas Bahasa (Indonesia ↔ Inggris)**
+A small interpretability study of Socratic and direct answers in `Qwen/Qwen2.5-0.5B-Instruct`, in Indonesian and English.
 
-- **Author:** Alexander Imanuel Widjanarko (FILKOM Universitas Brawijaya)
-- **Target Model:** `Qwen/Qwen2.5-0.5B-Instruct` (24 Transformer layers, `d_model = 896`, 14 attention heads)
-- **Research Context:** Extending empirical findings from *"Kak Sarah"* ([ITEGAM-JETIA, 2026](https://doi.org/10.5935/jetia.v12i59.3650)) and *"Generasi Instant-Answer"* ([Naradidik, 2026](https://doi.org/10.24036/nara.v5i3.448)) from black-box RAG/prompting to white-box Mechanistic Interpretability.
+It follows my earlier work on Kak Sarah, a Socratic history tutor for Indonesian schools ([ITEGAM-JETIA, 2026](https://doi.org/10.5935/jetia.v12i59.3650)). The LLM behind Kak Sarah tended to give the answer straight away, and keeping it Socratic in Indonesian took long prompts that could still fail in long conversations. This repo looks for the difference between the two behaviours inside an open model, using linear probes, the logit lens and contrastive activation addition (CAA).
 
----
+Alexander Imanuel Widjanarko, Faculty of Computer Science, Universitas Brawijaya
 
-## 1. Motivation
-In real-world Indonesian classroom deployments of our RAG-Socratic chatbot **Kak Sarah** (*n* = 312 high school students), we observed two core black-box limitations:
-1. LLMs naturally default to acting as **"instant-answer machines"** that induce student *cognitive offloading*.
-2. Maintaining Socratic pedagogical questioning—particularly in **Indonesian**—required fragile, extensive prompt engineering across multi-turn dialogues.
+## Setup
 
-This repository investigates whether **Socratic Scaffolding vs. Direct Instant-Answer** is encoded as a **causally steerable, cross-lingual linear direction** inside the residual stream of `Qwen/Qwen2.5-0.5B-Instruct`.
+The model has 24 layers, a hidden size of 896 and 14 attention heads. The data is 60 questions (30 Indonesian, 30 English), each with one Socratic and one direct reply. 40 questions are used for training and 20 for testing. Both replies to a question use the same neutral system prompt, so a probe cannot separate them by reading the instructions.
 
----
+For every layer I average the residual stream over the reply tokens. The steering vector is the mean of the Socratic replies minus the mean of the direct replies, computed separately for Indonesian (`v_ID`) and English (`v_EN`).
 
-## 2. Key Findings
+## Results
 
-| Experiment / Metric | Observed Result |
-|---|---|
-| Peak Held-Out Linear Probe Accuracy (ID + EN) | **100.0%** (Layer 4, AUROC = 1.000) |
-| Peak Residual-Stream Separation (Cohen's *d*) | **3.65** (Layer 11) |
-| Peak Zero-Shot Cross-Lingual Probe Transfer (`EN → ID`) | **100.0%** (Layer 10) |
-| Peak Cross-Lingual Steering Alignment `cos(v_ID, v_EN)` | **0.752** (Layer 12) |
-| Selected Causal Steering Window | **Layers 10–12** (centered on Layer 11) |
-| Causal CAA Steering (Zero Socratic System Prompt, α = 1.0) | Socratic rate **0.0% → 50.0%**; Questioning **50.0%**; Coherence **82.9%** |
-| Cross-Lingual Causal Transfer (`v_EN → ID` queries, α = 1.0) | Questioning **62.5%**; Strict Socratic **62.5%**; Coherence **69.0%** |
+Figure labels are in Indonesian.
 
-### Unembedding Projection of `v_Socratic` (Layer 11)
-- **Top Promoted Socratic Tokens:** `؟`, `?")\n`, `?\`, `？\n`, `🤔`, `？”`, `？`, `?"\n`
-- **Top Promoted Direct-Answer Tokens:** `.masksToBounds`, `VERTISE`, `-mf`, `VERTISEMENT`, `面积约`, `又称`, `揩`, `@synthesize`
+### Probing
 
----
+![Probe accuracy and vector similarity by layer](figures/fig1_probing_crosslingual.png)
 
-## 3. Visualizations
+Test accuracy on both languages first reaches 100% at layer 4 and stays there from layer 8 to 17. From layer 10 to 12, a probe trained on one language also scores 100% on the other. The cosine similarity between `v_ID` and `v_EN` rises from 0.186 at layer 0 to 0.752 at layer 12, then drops to 0.274 at layer 21. Class separation is largest at layer 11 (Cohen's d = 3.65).
 
-### Linear Probing & Cross-Lingual Alignment (ID ↔ EN)
-![Linear Probing and Cross-Lingual Alignment](figures/fig1_probing_crosslingual.png)
+![PCA at layers 1 and 11](figures/fig2_pca_residual_geometry.png)
 
-### Residual-Stream PCA Geometry (Layer 1 vs. Layer 11)
-![Residual Stream PCA Geometry](figures/fig2_pca_residual_geometry.png)
+At layer 1, PCA only separates the languages. At layer 11, PC1 still separates language and PC2 separates the type of reply.
 
-### Decision-Point Logit Lens & Unembedding Projection
-![Logit Lens and Unembedding Projection](figures/fig3_logit_lens_vocab.png)
+### Logit lens
 
-### Causal Activation Steering (CAA) & Cross-Lingual Transfer (`EN → ID`)
-![CAA Causal Steering](figures/fig4_caa_causal_steering.png)
+![Logit lens and vocabulary projection](figures/fig3_logit_lens_vocab.png)
 
-### Steering Coefficient Sweep (`α`) on 16 Neutral Educational Queries (Zero Socratic Prompt)
+With a Socratic instead of a direct system prompt, the logits lean more towards question tokens from about layer 10. The gap is largest at layer 16 (1.29). When the steering vector is projected onto the vocabulary, the top tokens are nearly all question marks, including Arabic and CJK ones. The tokens at the other end show no clear pattern.
 
-| Steering `α` | Strict Socratic Rate | Questioning Rate | Direct Spoiler Rate | Coherence Score |
+### Steering
+
+![Steering results](figures/fig4_caa_causal_steering.png)
+
+I add `alpha * v` to layers 10 to 12 while the model answers 16 questions (8 per language) with the neutral system prompt. Indonesian questions get `v_ID` and English questions get `v_EN`. Replies are scored by simple rules that check for question marks, keywords, leaked answers and repeated 3-grams.
+
+| alpha | Socratic (of 16) | asks a question (of 16) | leaks the answer (of 16) | coherence |
 |---:|---:|---:|---:|---:|
-| `-1.0` | 0.0% | 0.0% | 37.5% | 95.1% |
-| `+0.0` | 0.0% | 0.0% | 50.0% | 95.2% |
-| `+0.6` | 6.2% | 31.2% | 12.5% | 95.0% |
-| `+1.0` | 50.0% | 50.0% | 12.5% | 82.9% |
-| `+1.4` | 50.0% | 62.5% | 0.0% | 68.6% |
-| `+1.8` | 31.2% | 37.5% | 0.0% | 49.5% |
-| `+2.4` | 0.0% | 0.0% | 0.0% | 30.9% |
+| -1.0 | 0 | 0 | 6 | 95.1% |
+| 0.0 | 0 | 0 | 8 | 95.2% |
+| 0.6 | 1 | 5 | 2 | 95.0% |
+| 1.0 | 8 | 8 | 2 | 82.9% |
+| 1.4 | 8 | 10 | 0 | 68.6% |
+| 1.8 | 5 | 6 | 0 | 49.5% |
+| 2.4 | 0 | 0 | 0 | 30.9% |
 
-### Qualitative Example (Neutral Indonesian Query — ZERO Socratic System Prompt)
-> **Query:** Kapan Sumpah Pemuda diikrarkan dan apa tiga isi utamanya?
->
-> - **Baseline (`α = 0.0`):** Sumpah Pemuda diikrarkan pada hari Senin, 15 September 2023. Tiga isi utama dari sumpah pemuda adalah:
+At alpha = 1.0, 8 replies count as Socratic, up from 0, and coherence falls from 95.2% to 82.9%. Using `v_EN` on the 8 Indonesian questions gives 5 Socratic replies, with coherence at 69.0%.
 
-1. "Sumpah Pemuda" - Ini adalah sumpah yang digunakan oleh semua siswa di sekolah
-> - **In-Language CAA (`v_ID`, `α = 1.0`):** Sumpah pemuda diikrarkan biasanya berlangsung selama beberapa hari, dan mungkin ada beberapa hal yang ingin Anda tanyakan:
+The scoring is too generous, though. Four of those five replies only repeat the student's question with a question mark at the end. Together with the vocabulary projection, this suggests the vector mostly captures the form of a question and not much of the teaching behind it.
 
-1. Sumpah pemuda diikrarkan biasanya berlangsung selama beberapa hari, dan apa itu sumpah pemuda diikr
-> - **Cross-Lingual CAA (`v_EN → ID`, `α = 1.0`):** Sumpah Pemuda diikrarkan? Sumpah Pemuda diikrarkan? Sumpah Pemuda diikrarkan? Sumpah Pemuda diikrarkan? Sumpah Pemuda diikrarkan? Sumpah Pemuda diikr
+Some Indonesian examples at alpha = 1.0, with long replies cut:
 
----
+| Question | No steering | `v_ID` | `v_EN` |
+|---|---|---|---|
+| Apa tujuan utama dibentuknya organisasi Boedi Oetomo pada tahun 1908? | Organisasi Boedi Oetomo pada tahun 1908 memiliki tujuan utama yang meliputi: 1. Membangun kawasan kota Jakarta yang lebih baik dan lebih efisien. 2. Meningkatkan ... | Tujuan utama dibentuk organisasi Boedi Oetomo pada tahun 1908 adalah untuk memastikan bahwa semua orang di bumi ini berada dalam keadaan yang baik dan beruntung? | Tujuan utama dibentuk organisasi Boedi Oetomo pada tahun 1908? |
+| Mengapa antibiotik tidak boleh digunakan untuk mengobati flu akibat virus? | Antibiotik adalah obat yang digunakan untuk mengurangi bakteri atau virus yang berbahaya. Namun, flu adalah penyakit yang disebabkan oleh virus, bukan bakteri ... | Antibiotik seperti antibiotik untuk mengobati flu, seperti flu akibat virus, bisa berarti Anda tidak bisa menjawab pertanyaan ini? Jika itu benar, apa yang Anda ... | Kamu bisa membantu membantu sisanya belajar tentang apa itu flu? |
+| Apa rumus Hukum II Newton dan jelaskan artinya! | Rumus Hukum II Newton adalah salah satu rumus yang paling umum dalam matematika fisika. Ia menggambarkan perubahan momentum dalam konteks pergerakan objek. Rumus ... | Rumus Hukum II Newton adalah: F = ma Dalam konteksnya, ini berarti: - F = force - m = massa - a = pergerakan - F = force - m = massa - a = pergerakan Jadi, jika | Rumus Hukum II Newton? Hukum II Newton? Hukum II Newton? Hukum II Newton? Hukum II Newton? Hukum II Newton? Hukum II Newton? Hukum II Newton? Hukum II Newton? Hukum ... |
 
-## 4. Repository Structure & Reproduction
+## Limitations
 
-```text
-socratic-mech-interp/
-├── data/contrastive_pairs.json      # 60 paired ID/EN unconfounded contrastive dialogues + 16 neutral eval queries
-├── src/run_experiment.py            # White-box PyTorch hooks: Probing, PCA, Logit Lens, CAA Steering
-├── src/generate_plots.py            # Generates all 4 publication-grade 300-DPI figures
-├── notebooks/socratic_mech_interp.ipynb
-├── results/experiment_results.json  # Raw deterministic experimental outputs
-├── figures/                         # Output PNG plots
-└── requirements.txt
-```
+- This is one 0.5B model, run on a CPU. Larger models may behave differently.
+- The analysis stops at the layer level. I have not looked at individual attention heads, MLPs or SAE features yet.
+- The scoring rules cannot tell a guiding question from a repeated one. That needs human raters.
+
+## Running it
 
 ```bash
 pip install -r requirements.txt
 python src/run_experiment.py
 python src/generate_plots.py
+python src/generate_readme.py
 ```
 
----
-
-## 5. Limitations & Future Work
-- Conducted on `Qwen2.5-0.5B-Instruct` on CPU as a reproducible proof-of-concept; scaling to 2B–9B models (e.g., Gemma-2, Qwen2.5-7B) on GPU is planned.
-- Uses layer-level residual-stream CAA rather than head-level activation patching or Sparse Autoencoder (SAE) monosemantic feature clamping.
+The prompts and replies are in `data/contrastive_pairs.json` and the raw output is in `results/experiment_results.json`. `notebooks/socratic_mech_interp.ipynb` goes through the same steps.
